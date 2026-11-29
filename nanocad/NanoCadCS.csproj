@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0-windows</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <UseWindowsForms>true</UseWindowsForms>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <PlatformTarget>x64</PlatformTarget>
+    <AssemblyName>NanoCADCS</AssemblyName>
+    <Version>1.1.3</Version>
+    <DefineConstants>$(DefineConstants);NANOCAD</DefineConstants>
+    <NanoCadSdkPath Condition="'$(NanoCadSdkPath)' == ''">C:/Program Files/Nanosoft/nanoCAD x64 26.0/bin</NanoCadSdkPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../src/*.cs" Exclude="../src/HostCompatibility.cs" />
+    <Reference Include="hostmgd"><HintPath>$(NanoCadSdkPath)/hostmgd.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="hostdbmgd"><HintPath>$(NanoCadSdkPath)/hostdbmgd.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="nrxgatemgd"><HintPath>$(NanoCadSdkPath)/nrxgatemgd.dll</HintPath><Private>false</Private></Reference>
+    <EmbeddedResource Include="../assets/*" LogicalName="CadDustLab.%(Filename)%(Extension)" />
+  </ItemGroup>
+  <Target Name="CheckNanoCadSdk" BeforeTargets="ResolveReferences">
+    <Error Condition="!Exists('$(NanoCadSdkPath)/hostmgd.dll')" Text="Set NanoCadSdkPath to the nanoCAD 26 bin directory." />
+  </Target>
+</Project>

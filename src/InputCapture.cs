@@ -31,6 +31,7 @@ internal sealed class InputCapture:IDisposable
         throw new NotSupportedException("CS16: unsupported x64 input-filter export ("+operation+").");
     }
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern bool IsWindowEnabled(nint window);
     [DllImport("user32.dll")] private static extern nint GetAncestor(nint window,uint flags);
     [DllImport("user32.dll")] private static extern bool IsChild(nint parent,nint child);
     [DllImport("user32.dll")] private static extern bool GetClientRect(nint window,out Rect rectangle);
@@ -59,6 +60,34 @@ internal sealed class InputCapture:IDisposable
     private readonly nint viewport,owner;
     private readonly Filter callback;
     private readonly FilterOperation Register,Remove;
+#if NANOCAD
+    private KeyboardHook? messageCallback;
+    private nint messageHook;
+    private bool RegisterNanoFilter(Filter filter)
+    {
+        // WH_GETMESSAGE is scoped to this CAD UI thread. No Autodesk exports.
+        messageCallback=(code,removed,data)=>
+        {
+            if(code>=0 && removed!=0)
+            {
+                var message=Marshal.PtrToStructure<Msg>(data);
+                if(filter(ref message))
+                {
+                    message.Message=0;message.WParam=0;message.LParam=0;
+                    Marshal.StructureToPtr(message,data,false);
+                }
+            }
+            return CallNextHookEx(messageHook,code,removed,data);
+        };
+        messageHook=SetWindowsHookEx(3,messageCallback,0,GetCurrentThreadId());
+        return messageHook!=0;
+    }
+    private bool RemoveNanoFilter(Filter filter)
+    {
+        bool result=messageHook==0||UnhookWindowsHookEx(messageHook);
+        messageHook=0;GC.KeepAlive(messageCallback);return result;
+    }
+#endif
     private readonly KeyboardHook keyboardCallback;
     private nint keyboardHook,previousCursor;
     private readonly PhysicalInput physical=new();
@@ -77,7 +106,8 @@ internal sealed class InputCapture:IDisposable
     private int focusLost;
     internal volatile bool MenuOpen,Suspended;
     internal FrameDiagnostics? Diagnostics;
-    internal bool Captured {get;private set;}
+    private volatile bool captured;
+    internal bool Captured {get=>captured;private set=>captured=value;}
     internal bool ResetRequested=>false;
     internal string ReleaseReason {get;private set;}="not started";
     internal int MovementPresses=>physical.MovementPresses;
@@ -96,7 +126,11 @@ internal sealed class InputCapture:IDisposable
     internal InputCapture(nint viewport)
     {
         this.viewport=viewport;owner=GetAncestor(viewport,3);callback=OnMessage;keyboardCallback=OnKeyboard;
+#if NANOCAD
+        Register=RegisterNanoFilter;Remove=RemoveNanoFilter;
+#else
         Register=ResolveFilter("Register");Remove=ResolveFilter("Remove");
+#endif
         try
         {
             registered=Register(callback);if(!registered)throw new InvalidOperationException("AutoCAD input filter registration failed.");
@@ -123,7 +157,7 @@ internal sealed class InputCapture:IDisposable
             ReadPhysical(state);for(int key=0xa0;key<=0xa5;key++)raw[key]=(GetAsyncKeyState(key)&0x8000)!=0;
             physical.Sample(state,KeyActions.NowMs);physical.Capture(false);
         }
-        bool Active()=>!Suspended&&GetAncestor(GetForegroundWindow(),3)==owner;
+        bool Active()=>!Suspended&&Foreground;
         KeyboardHook keys=(code,message,data)=>
         {
             if(code>=0&&Active())
@@ -143,16 +177,23 @@ internal sealed class InputCapture:IDisposable
         };
         KeyboardHook mouse=(code,message,data)=>
         {
-            if(code>=0&&message is 0x201 or 0x202 or 0x204 or 0x205 or 0x20a&&Active())
+            if(code>=0&&message is 0x201 or 0x202 or 0x204 or 0x205 or 0x207 or 0x208 or 0x20a&&Active())
             {
                 var e=Marshal.PtrToStructure<MouseEvent>(data);double time=KeyActions.NowMs-unchecked(GetTickCount()-e.Time);
                 Interlocked.Increment(ref physicalEvents);
                 if(message==0x20a)physical.Wheel(unchecked((short)(e.Data>>16)),time);
                 else
                 {
-                    int key=message is 0x201 or 0x202?1:2;if(GetSystemMetrics(23)!=0)key=3-key;
-                    state[key]=message is 0x201 or 0x204;physical.Sample(state,time);
+                    int key=message is 0x207 or 0x208?KeyActions.CenterAim:message is 0x201 or 0x202?1:2;
+                    if(key!=KeyActions.CenterAim&&GetSystemMetrics(23)!=0)key=3-key;
+                    state[key]=message is 0x201 or 0x204 or 0x207;physical.Sample(state,time);
                 }
+#if NANOCAD
+                // Consume before nanoCAD sees a button sequence. Its native
+                // middle-button double-click zoom can run before WH_GETMESSAGE.
+                // Keep sampling above so the game still receives each edge.
+                if(Captured)return 1;
+#endif
             }
             return CallNextHookEx(mouseHook,code,message,data);
         };
@@ -186,7 +227,7 @@ internal sealed class InputCapture:IDisposable
         catch(Exception ex){inputFailure=ex.Message;physical.Capture(false);Interlocked.Exchange(ref focusLost,1);inputReady.Set();}
         finally{if(keyHook!=0)UnhookWindowsHookEx(keyHook);if(mouseHook!=0)UnhookWindowsHookEx(mouseHook);GC.KeepAlive(keys);GC.KeepAlive(mouse);}
     }
-    private bool Foreground=>GetAncestor(GetForegroundWindow(),3)==owner;
+    private bool Foreground=>GetAncestor(GetForegroundWindow(),3)==owner&&IsWindowEnabled(owner)&&IsWindowEnabled(viewport);
     private bool RefreshBounds()
     {
         if(!GetClientRect(viewport,out var client))return false;

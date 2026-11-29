@@ -175,8 +175,10 @@ public static class GameDrawing
         }
         if(game.Paused)
         {
-            Table(-340,80,680,125);Text(-315,160,Pick("ПАУЗА — УПРАВЛЕНИЕ AUTOCAD","PAUSED — AUTOCAD CONTROLS"),25);
+            Table(-340,5,680,200);Text(-315,160,Pick($"ПАУЗА — УПРАВЛЕНИЕ {GameText.CadName}",$"PAUSED — {GameText.CadName} CONTROLS"),25);
             Text(-315,117,Pick("F6 — ВОЙТИ В ИГРУ","F6 — ENTER GAME"),25);
+            Text(-315,35,Pick("HOME — ВЗГЛЯД К ГОРИЗОНТУ","HOME — LEVEL VIEW"),20);
+            Text(-315,75,Pick("КЛИК КОЛЕСА — ПРИЦЕЛ НА ВРАГА","MIDDLE CLICK — AIM AT ENEMY"),20);
         }
     }
 }

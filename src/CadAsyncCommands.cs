@@ -1,6 +1,16 @@
 using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
+#if NANOCAD
+using HostMgd.ApplicationServices;
+using Teigha.DatabaseServices;
+using Teigha.Geometry;
+using Teigha.GraphicsInterface;
+using Teigha.Runtime;
+using Teigha.Colors;
+using Acad=HostMgd.ApplicationServices.Application;
+using Polyline=Teigha.DatabaseServices.Polyline;
+#else
 using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
@@ -9,6 +19,7 @@ using Autodesk.AutoCAD.Runtime;
 using Autodesk.AutoCAD.Colors;
 using Acad=Autodesk.AutoCAD.ApplicationServices.Core.Application;
 using Polyline=Autodesk.AutoCAD.DatabaseServices.Polyline;
+#endif
 
 namespace CadDustLab;
 public class Commands
@@ -43,15 +54,17 @@ public class Commands
     private static void Launch(bool interactive,bool posted)
     {
         if(!HostCompatibility.Check())return;
+        var document=Acad.DocumentManager.MdiActiveDocument;
+        if(document is null)return;
         // A loaded .NET DLL cannot be unloaded from AutoCAD. Stop the preserved
         // classic instance explicitly when switching back to this command group.
         Legacy("Stop");
         walk?.Dispose();walk=null;
-        try{var next=new Walk(Acad.DocumentManager.MdiActiveDocument,interactive,posted);next.Start();walk=next;}
+        try{var next=new Walk(document,interactive,posted);next.Start();walk=next;}
         catch(System.Exception ex)
         {
             try{File.WriteAllText(Path.Combine(HostCompatibility.LogDirectory,"startup.error.txt"),ex.ToString());}catch(IOException){}catch(UnauthorizedAccessException){}
-            Acad.DocumentManager.MdiActiveDocument.Editor.WriteMessage("\nCS16 start failed: "+ex.Message+". Details: %LOCALAPPDATA%/CS16/logs/v1.1.0.\n");
+            document.Editor.WriteMessage("\nCS16 start failed: "+ex.Message+". Details: "+HostCompatibility.LogDirectory+"\n");
         }
     }
     [CommandMethod(CommandGroup,"DUSTSTOP",CommandFlags.Modal)] public void Stop(){walk?.Dispose();walk=null;Legacy("Stop");}
@@ -109,7 +122,12 @@ internal sealed class Painter:DrawableOverrule
     }
     internal void Clear(){foreach(var item in batches)item.Dispose();batches=Array.Empty<NativeBatch>();foreach(var font in fonts.Values)font.Dispose();fonts.Clear();}
     public override bool IsApplicable(RXObject subject)=>subject.UnmanagedObject==anchor.UnmanagedObject;
-    public override int SetAttributes(Drawable drawable,DrawableTraits traits)=>base.SetAttributes(drawable,traits)|(int)DrawableAttributes.RegenDraw;
+    public override int SetAttributes(Drawable drawable,DrawableTraits traits)=>base.SetAttributes(drawable,traits)|
+#if NANOCAD
+        (int)AttributesFlags.DrawableRegenDraw;
+#else
+        (int)DrawableAttributes.RegenDraw;
+#endif
     public override bool WorldDraw(Drawable drawable,WorldDraw wd)
     {
         using var draw=diagnostics.Measure("world_draw");
@@ -181,11 +199,19 @@ internal sealed class Walk:IDisposable
         doc=document;savedView=doc.Editor.GetCurrentView();savedGrid=Acad.GetSystemVariable("GRIDMODE");
         savedCursor=Acad.GetSystemVariable("CURSORSIZE");savedUcs=Acad.GetSystemVariable("UCSICON");savedOverruling=Overrule.Overruling;
         savedLineweight=Acad.GetSystemVariable("LWDISPLAY");
-        savedCursorType=Acad.GetSystemVariable("CURSORTYPE");savedPickbox=Acad.GetSystemVariable("PICKBOX");
+#if NANOCAD
+        savedCursorType=(short)0; // CURSORTYPE does not exist in nanoCAD 26.
+#else
+        savedCursorType=Acad.GetSystemVariable("CURSORTYPE");
+#endif
+        savedPickbox=Acad.GetSystemVariable("PICKBOX");
         var asm=typeof(Scene).Assembly;
         using var stream=asm.GetManifestResourceStream(asm.GetManifestResourceNames().Single(x=>x.EndsWith("scene.json")))!;
         using var reader=new StreamReader(stream);scene=new Scene(reader.ReadToEnd(),draft:true);
         if(interactive){player=new Player(scene);combat=new Combat(scene,rounds:true);combat.RestartRound(player);}
+#if NANOCAD
+        if(player is not null)player.MouseSensitivity=.0008;
+#endif
         anchor.AddVertexAt(0,new(-800,-450),0,0,0);anchor.AddVertexAt(1,new(800,-450),0,0,0);
         anchor.AddVertexAt(2,new(800,450),0,0,0);anchor.AddVertexAt(3,new(-800,450),0,0,0);anchor.Closed=true;
         painter=new Painter(anchor,diagnostics);
@@ -210,7 +236,10 @@ internal sealed class Walk:IDisposable
             added=TransientManager.CurrentTransientManager.AddTransient(anchor,TransientDrawingMode.DirectShortTerm,129,viewports);
             if(!added)throw new InvalidOperationException("AutoCAD rejected the transient drawable");
             worker=new(Prepare);timer.Tick+=Tick;
-            Acad.DocumentManager.DocumentToBeDestroyed+=OnDocumentClosing;Acad.EnterModal+=OnModal;Acad.LeaveModal+=OnLeaveModal;Acad.BeginQuit+=OnQuit;
+            Acad.DocumentManager.DocumentToBeDestroyed+=OnDocumentClosing;Acad.BeginQuit+=OnQuit;
+#if !NANOCAD
+            Acad.EnterModal+=OnModal;Acad.LeaveModal+=OnLeaveModal;
+#endif
             if(player is not null)
             {
                 input=new InputCapture(doc.Window.Handle){Diagnostics=diagnostics};requestCapture=false;
@@ -275,7 +304,10 @@ internal sealed class Walk:IDisposable
                     }
                     else player.StopMotion();
                     int oldRound=combat?.RoundNumber??0;bool wasDead=combat?.Dead??false,wasDeathCamera=combat?.DeathScene.Active??false;
+                    int oldAimSnaps=combat?.AimSnaps??0;
+                    int oldViewResets=combat?.ViewResets??0;
                     using(diagnostics.Measure("combat_simulation"))combat?.Step(dt,player,keys);
+                    if(combat?.AimSnaps!=oldAimSnaps||combat?.ViewResets!=oldViewResets){camera.Reset();generation++;}
                     if(combat?.RoundNumber!=oldRound||combat?.Dead!=wasDead||combat?.DeathScene.Active!=wasDeathCamera){camera.Reset();generation++;}
                     input.MenuOpen=combat?.MenuOpen??false;gameTime+=dt;
                     pose=camera.Follow(combat?.RenderCamera(player)??player.Camera,dt);
@@ -335,7 +367,9 @@ internal sealed class Walk:IDisposable
     private void SetGameCursor(bool active)
     {
         if(cursorSuppressed==active)return;cursorSuppressed=active;
+#if !NANOCAD
         Acad.SetSystemVariable("CURSORTYPE",active?(short)1:savedCursorType);
+#endif
         Acad.SetSystemVariable("PICKBOX",active?(short)0:savedPickbox);
         input?.RefreshNativeCursor();
         doc.Editor.UpdateScreen();
@@ -360,7 +394,8 @@ internal sealed class Walk:IDisposable
             coalesced=worker?.Coalesced,completed=worker?.Completed,
             weapon=combat?.Weapon.Id,ammo=combat?.Ammo,reserve=combat?.Reserve,money=combat?.Money,health=combat?.Health,armor=combat?.Armor,kills=combat?.Kills,shots=combat?.Shots,hits=combat?.Hits,buyMenu=combat?.Menu,
             difficulty=combat?.Difficulty,round=combat?.RoundNumber,fov=combat?.Fov,drops=combat?.Drops.Count,spectator=combat is {Dead:true}?combat.Observer.Mode.ToString():"alive",
-            player.Grounded,player.Crouched,player.JumpCount,player.CrouchCount,player.Speed,player.VerticalSpeed,input.ScorePresses
+            player.Grounded,player.Crouched,player.JumpCount,player.CrouchCount,player.Speed,player.VerticalSpeed,input.ScorePresses,
+            player.MouseSensitivity,aimRequests=combat?.AimRequests,aimSnaps=combat?.AimSnaps,aimTargetId=combat?.AimTargetId
             ,inputStats=input.InputStats()
         };
         var previous=reportTask;
@@ -374,7 +409,8 @@ internal sealed class Walk:IDisposable
                 uiP95Ms=Percentile(ui),prepareP95Ms=Percentile(builds),presentP95Ms=Percentile(presents),inputIntervalP95Ms=Percentile(intervals),
                 frameAgeP95Ms=Percentile(frameAges),state.coalesced,state.completed,state.weapon,state.ammo,state.reserve,state.money,state.health,state.armor,state.kills,state.shots,state.hits,state.buyMenu,
                 state.difficulty,state.round,state.fov,state.drops,state.spectator,
-                state.Grounded,state.Crouched,state.JumpCount,state.CrouchCount,state.Speed,state.VerticalSpeed,state.ScorePresses
+                state.Grounded,state.Crouched,state.JumpCount,state.CrouchCount,state.Speed,state.VerticalSpeed,state.ScorePresses,
+                state.MouseSensitivity,state.aimRequests,state.aimSnaps,state.aimTargetId
                 ,state.inputStats
             },new JsonSerializerOptions{WriteIndented=true});
             try{File.WriteAllText(path,text);}catch(IOException){}catch(UnauthorizedAccessException){}
@@ -397,7 +433,10 @@ internal sealed class Walk:IDisposable
     public void Dispose()
     {
         if(disposed)return;disposed=true;pulse?.Dispose();input?.Dispose();timer.Stop();timer.Dispose();clock.Stop();worker?.Dispose();
-        Acad.DocumentManager.DocumentToBeDestroyed-=OnDocumentClosing;Acad.EnterModal-=OnModal;Acad.LeaveModal-=OnLeaveModal;Acad.BeginQuit-=OnQuit;
+        Acad.DocumentManager.DocumentToBeDestroyed-=OnDocumentClosing;Acad.BeginQuit-=OnQuit;
+#if !NANOCAD
+        Acad.EnterModal-=OnModal;Acad.LeaveModal-=OnLeaveModal;
+#endif
         ReportInput(true);if(!finished)Save("stopped");
         if(added)TransientManager.CurrentTransientManager.EraseTransient(anchor,viewports);
         if(registered)Overrule.RemoveOverrule(RXObject.GetClass(typeof(Polyline)),painter);
@@ -407,7 +446,10 @@ internal sealed class Walk:IDisposable
         {
             doc.Editor.SetCurrentView(savedView);Acad.SetSystemVariable("GRIDMODE",savedGrid);Acad.SetSystemVariable("UCSICON",savedUcs);doc.Editor.UpdateScreen();
         }
-        Acad.SetSystemVariable("CURSORTYPE",savedCursorType);Acad.SetSystemVariable("PICKBOX",savedPickbox);
+#if !NANOCAD
+        Acad.SetSystemVariable("CURSORTYPE",savedCursorType);
+#endif
+        Acad.SetSystemVariable("PICKBOX",savedPickbox);
         Acad.SetSystemVariable("CURSORSIZE",savedCursor);Acad.SetSystemVariable("LWDISPLAY",savedLineweight);savedView.Dispose();
     }
 }

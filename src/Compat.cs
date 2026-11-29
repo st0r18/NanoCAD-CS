@@ -11,8 +11,8 @@ namespace CadDustLab
         internal static TimeSpan Elapsed(long start,long end)=>TimeSpan.FromTicks((long)((end-start)*(double)TimeSpan.TicksPerSecond/Stopwatch.Frequency));
         internal static TimeSpan? GcPause
         {
-#if NETFRAMEWORK
-            get=>null; // Framework does not expose total GC pause duration.
+#if !NET7_0_OR_GREATER
+            get=>null; // Framework and .NET 6 do not expose total GC pause duration.
 #else
             get=>GC.GetTotalPauseDuration();
 #endif

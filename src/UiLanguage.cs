@@ -4,14 +4,19 @@ public enum UiLanguage { Russian, English }
 
 internal static class GameText
 {
+#if NANOCAD
+    internal const string CadName="nanoCAD";
+#else
+    internal const string CadName="AutoCAD";
+#endif
     internal static string Pick(this UiLanguage language,string russian,string english)
         =>language==UiLanguage.English?english:russian;
 
     internal static string Hud(this UiLanguage language,bool captured)=>captured
         ? language.Pick("ИГРА | F6 / Esc — отпустить мышь | WASD | Shift — шаг | Ctrl — присесть | B — купить | H — сложность | G — бросить",
                         "GAME | F6 / Esc — release mouse | WASD | Shift — walk | Ctrl — crouch | B — buy | H — difficulty | G — drop")
-        : language.Pick("УПРАВЛЕНИЕ AUTOCAD | F6 — войти в игру | DUSTSTOP — закрыть игру",
-                        "AUTOCAD CONTROLS | F6 — enter game | DUSTSTOP — close game");
+        : language.Pick($"УПРАВЛЕНИЕ {CadName} | F6 — войти в игру | DUSTSTOP — закрыть игру",
+                        $"{CadName} CONTROLS | F6 — enter game | DUSTSTOP — close game");
 
     internal static string BotName(this UiLanguage language,bool isCt,int id)
         =>$"{(isCt?"CT":"T")} — {language.Pick("Бот","Bot")} {id:00}";

@@ -23,6 +23,29 @@ static class InputChecks
         Check(!stale.FireTap&&stale.Actions.Length==0,"Stalled host replayed stale clicks/actions");
         Edge(32);Check(input.Read(now).JumpTap,"Short jump lost");Check(!input.Read(now+16).JumpTap,"Jump repeated");
         Edge(2);Check(input.Read(now).AimTap,"Scope click lost");Check(!input.Read(now+16).AimTap,"Scope repeated");
+        Edge(KeyActions.CenterAim);Check(input.Read(now).Actions.SequenceEqual(new[]{KeyActions.CenterAim}),"Middle click lost");
+        Check(input.Read(now+16).Actions.Length==0,"Middle click replayed");
+        state[KeyActions.CenterAim]=true;input.Sample(state,now+=4);input.Read(now);
+        for(int i=0;i<20;i++)input.Sample(state,now+=4);
+        Check(input.Read(now).Actions.Length==0,"Holding middle button repeats aim");
+        input.Capture(false);input.Capture(true);
+        Check(input.Read(now).Actions.Length==0,"Recapture repeats middle click");
+        state[KeyActions.CenterAim]=false;input.Sample(state,now+=4);
+        Edge(KeyActions.CenterAim);Check(input.Read(now+201).Actions.Length==0,"Stale middle click replayed");
+        input.Wheel(120,now);Check(input.Read(now).Actions.SequenceEqual(new[]{KeyActions.PreviousWeapon}),"Wheel rotation triggered aim");
+        Edge(KeyActions.CenterView);Check(input.Read(now).Actions.SequenceEqual(new[]{KeyActions.CenterView}),"Home edge lost");
+        state[KeyActions.CenterView]=true;input.Sample(state,now+=4);input.Read(now);
+        for(int i=0;i<20;i++)input.Sample(state,now+=4);
+        Check(input.Read(now).Actions.Length==0,"Held Home repeats reset");
+        state[KeyActions.CenterView]=false;input.Sample(state,now+=4);
+        foreach(int key in new[]{KeyActions.CenterView,0x75,27,0x42,0x48,0x4d,0x4c,0x52,0x47,0x45,0x74,0xbc,0xbe,0x31,0x32,0x33})
+        {Edge(key);Check(input.Read(now).Actions.SequenceEqual(new[]{key}),$"Action key lost: {key:X}");}
+        foreach(int key in new[]{0x57,0x41,0x53,0x44,16,17,9,32})
+        {
+            state[key]=false;input.Sample(state,now+=4);state[key]=true;input.Sample(state,now+=4);
+            Check(input.Read(now).Held[key],$"Held key lost: {key:X}");
+            state[key]=false;input.Sample(state,now+=4);Check(!input.Read(now).Held[key],$"Held key stuck: {key:X}");
+        }
         state[1]=true;state[0x57]=true;input.Sample(state,now+=4);input.Capture(false);input.Capture(true);
         var recapture=input.Read(now);Check(!recapture.Held[1]&&!recapture.Held[0x57]&&!recapture.FireTap,"Recapture fires/moves on already-held input");
         state[1]=false;state[0x57]=false;input.Sample(state,now+=4);Edge(1);Check(input.Read(now).FireTap,"Release did not rearm click");

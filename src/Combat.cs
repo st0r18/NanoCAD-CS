@@ -80,6 +80,10 @@ public sealed partial class Combat
     public int Kills {get;private set;}
     public int Shots {get;private set;}
     public int Hits {get;private set;}
+    public int AimRequests {get;private set;}
+    public int AimSnaps {get;private set;}
+    public int ViewResets {get;private set;}
+    public int? AimTargetId {get;private set;}
     public int Menu {get;private set;}=-1;
     public const int LanguageMenu=8;
     public UiLanguage Language {get;private set;}=UiLanguage.Russian;
@@ -221,6 +225,40 @@ public sealed partial class Combat
         aiAccumulator+=dt;
         if(aiAccumulator>=.05){double elapsed=Math.Min(aiAccumulator,.1);aiAccumulator=0;if(CanFight)UpdateBots(player,elapsed);}
         if(Rounds)UpdateRound(player);
+        // Snap to the position used by this frame, after moving bots and round transitions.
+        if(!choosingLanguage&&input.Actions?.Contains(KeyActions.CenterAim)==true)CenterAim(player);
+        if(!choosingLanguage&&!Dead&&!MenuOpen&&input.Actions?.Contains(KeyActions.CenterView)==true)
+        {
+            // Preserve heading/position and compensate current recoil so the
+            // rendered camera is level immediately, including while scoped.
+            player.SetAim(player.Yaw,-handling.Pitch);ViewResets++;
+        }
+    }
+    public bool CenterAim(Player player)
+    {
+        if(Dead||MenuOpen)return false;
+        AimRequests++;AimTargetId=null;
+        var view=RenderCamera(player);
+        var forward=new V(Math.Sin(view.Yaw)*Math.Cos(view.Pitch),Math.Cos(view.Yaw)*Math.Cos(view.Pitch),Math.Sin(view.Pitch));
+        var right=new V(Math.Cos(view.Yaw),-Math.Sin(view.Yaw),0);var up=right.Cross(forward).Unit;
+        double focal=720/Math.Tan(Fov*Math.PI/360),best=double.PositiveInfinity;
+        Bot? target=null;V point=new();
+        foreach(var bot in Bots)
+        {
+            if(!bot.Alive||!bot.Enemy)continue;
+            var chest=bot.Eye-new V(0,0,24);var delta=chest-view.Eye;
+            double depth=delta.Dot(forward);if(depth<=1)continue;
+            double x=delta.Dot(right)*focal/depth,y=delta.Dot(up)*focal/depth;
+            if(Math.Abs(x)>800||Math.Abs(y)>450||scene.Trace(view.Eye,chest)<.999)continue;
+            double score=x*x+y*y;if(score>=best)continue;
+            best=score;target=bot;point=chest;
+        }
+        if(target is null)return false;
+        var direction=point-player.Eye;
+        // Preserve weapon recoil; compensate it in the base view for this click only.
+        player.SetAim(Math.Atan2(direction.X,direction.Y)-handling.Yaw,
+            Math.Atan2(direction.Z,Math.Sqrt(direction.X*direction.X+direction.Y*direction.Y))-handling.Pitch);
+        AimTargetId=target.Id;AimSnaps++;return true;
     }
     public bool Fire(CameraPose camera)
     {

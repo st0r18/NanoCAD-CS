@@ -6,6 +6,7 @@ public sealed class Player
     public V Eye {get;private set;}
     public double Yaw {get;private set;}
     public double Pitch {get;private set;}
+    public double MouseSensitivity {get;set;}=.0024;
     public double DistanceMoved {get;private set;}
     public double Speed {get;private set;}
     public double WalkPhase {get;private set;}
@@ -24,7 +25,9 @@ public sealed class Player
     public void Reset(Scene scene)
     {Place(scene,scene.Position(0));var d=scene.Position(80)-Eye;Yaw=Math.Atan2(d.X,d.Y);}
     public void Look(double dx,double dy)
-    {Yaw=Math.IEEERemainder(Yaw+dx*.0024,Math.PI*2);Pitch=Compat.Clamp(Pitch-dy*.0024,-1.45,1.45);}
+    {SetAim(Yaw+dx*MouseSensitivity,Pitch-dy*MouseSensitivity);}
+    public void SetAim(double yaw,double pitch)
+    {Yaw=Math.IEEERemainder(yaw,Math.PI*2);Pitch=Compat.Clamp(pitch,-1.45,1.45);}
     public void StopMotion(){velocity=new();Speed=0;wasJump=false;}
     public void Move(Scene scene,double forward,double strafe,bool walk,double dt,double maxSpeed=250,bool jump=false,bool duck=false)
     {
