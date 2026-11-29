@@ -12,6 +12,12 @@
     <DefineConstants>$(DefineConstants);NANOCAD</DefineConstants>
     <NanoCadSdkPath Condition="'$(NanoCadSdkPath)' == ''">C:/Program Files/Nanosoft/nanoCAD x64 26.0/bin</NanoCadSdkPath>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <!-- Public builds must not expose workstation paths through debug metadata. -->
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <PathMap>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)/..'))=/_/NanoCAD-CS</PathMap>
+  </PropertyGroup>
   <ItemGroup>
     <Compile Include="../src/*.cs" Exclude="../src/HostCompatibility.cs" />
     <Reference Include="hostmgd"><HintPath>$(NanoCadSdkPath)/hostmgd.dll</HintPath><Private>false</Private></Reference>
